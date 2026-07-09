@@ -1,0 +1,43 @@
+<!--
+  ossec.conf snippet for the Wazuh MANAGER.
+
+  Declares the two CDB lists that threatintel-update.sh keeps up to date. These
+  lists drive the STOCK "malicious-ioc" ruleset (rules 99901-99920) that ships
+  with Wazuh - you do NOT need any custom rules.
+
+  Add the two <list> lines inside the existing <ruleset> block in
+  /var/ossec/etc/ossec.conf (do not create a second <ruleset> block).
+  Recent Wazuh builds already ship these two <list> entries; in that case this
+  snippet is only a reference and you just need the update script + a cron job.
+-->
+
+<ossec_config>
+  <ruleset>
+    <!-- ...keep the default decoder_dir / rule_dir / list entries... -->
+
+    <!-- Threat-intel CDB lists (populated by threatintel-update.sh) -->
+    <list>etc/lists/malicious-ioc/malicious-ip</list>
+    <list>etc/lists/malicious-ioc/malware-hashes</list>
+  </ruleset>
+</ossec_config>
+
+<!--
+  ==========================================================================
+  Cron: refresh the lists daily. Install this as /etc/cron.d/wazuh-threatintel
+  on the host that runs the updater (the manager host, or the Docker host).
+  ==========================================================================
+
+  # /etc/cron.d/wazuh-threatintel
+  SHELL=/bin/bash
+  PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+  # --- Docker single-node deployment (manager in a container) ---
+  # 17 4 * * *  root  WAZUH_MANAGER_CONTAINER=single-node-wazuh.manager-1 \
+  #                   /usr/local/bin/threatintel-update.sh >> /var/log/wazuh-threatintel.log 2>&1
+
+  # --- Package / on-manager deployment (leave the container var unset) ---
+  # 17 4 * * *  root  /usr/local/bin/threatintel-update.sh >> /var/log/wazuh-threatintel.log 2>&1
+
+  A non-zero exit means the update was aborted (e.g. feeds down / too few IPs);
+  the previous lists are kept. Alert on that exit code from cron/CI if you want.
+-->

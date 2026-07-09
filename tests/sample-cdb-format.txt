@@ -1,0 +1,14 @@
+# Illustrative sample of the CDB list format produced by threatintel-update.sh.
+# These are the PLAIN-TEXT files Wazuh compiles into .cdb on reload.
+# Format is one "key:value" per line; the stock malicious-ioc rules match on the
+# KEY, so the value is only a human-readable tag.
+#
+# ---- malicious-ip  (etc/lists/malicious-ioc/malicious-ip) ----
+# (real runs contain tens of thousands of lines; IPs below are RFC 5737 docs)
+198.51.100.23:malicious
+203.0.113.7:malicious
+203.0.113.200:malicious
+#
+# ---- malware-hashes  (etc/lists/malicious-ioc/malware-hashes) ----
+# (sha256, 64 lowercase hex; the hash below is a synthetic placeholder)
+aaaabbbbccccddddeeeeffff0000111122223333444455556666777788889999:malware
