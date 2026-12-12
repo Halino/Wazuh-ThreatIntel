@@ -27,17 +27,18 @@
   on the host that runs the updater (the manager host, or the Docker host).
   ==========================================================================
 
+  # Install threatintel-update.sh and threatintel-feeds.py together.
   # /etc/cron.d/wazuh-threatintel
   SHELL=/bin/bash
   PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
-  # --- Docker single-node deployment (manager in a container) ---
+  # Docker single-node deployment (manager in a container)
   # 17 4 * * *  root  WAZUH_MANAGER_CONTAINER=single-node-wazuh.manager-1 \
   #                   /usr/local/bin/threatintel-update.sh >> /var/log/wazuh-threatintel.log 2>&1
 
-  # --- Package / on-manager deployment (leave the container var unset) ---
+  # Package / on-manager deployment (leave the container var unset)
   # 17 4 * * *  root  /usr/local/bin/threatintel-update.sh >> /var/log/wazuh-threatintel.log 2>&1
 
-  A non-zero exit means the update was aborted (e.g. feeds down / too few IPs);
-  the previous lists are kept. Alert on that exit code from cron/CI if you want.
+  Validation below the IP floor leaves the installed lists intact. A failed
+  manager reload exits nonzero after installing the validated candidates.
 -->

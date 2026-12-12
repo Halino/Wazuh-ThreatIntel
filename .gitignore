@@ -13,3 +13,9 @@ Desktop.ini
 # Wazuh runtime (never commit agent keys or local state)
 /var/
 *.log
+
+# Updater and Python runtime outputs
+__pycache__/
+feed-state.json
+feed-state.json.lock
+ip-evidence.tsv
