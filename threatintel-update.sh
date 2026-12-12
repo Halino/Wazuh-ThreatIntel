@@ -50,13 +50,48 @@ fi
 
 work=$(mktemp -d) || die "cannot create candidate directory"
 staging=''
+changed=()
+reload_attempted=0
+
+restore_files() {
+  local name failed=0
+  for name in "${changed[@]}"; do
+    # The manager's shell expands the positional arguments.
+    # shellcheck disable=SC2016
+    manager sh -ec '
+      previous="$1/previous-$3"
+      target="$2/$3"
+      if [ -e "$previous" ] || [ -L "$previous" ]; then
+        cp -a -- "$previous" "$1/restore-$3"
+        mv -fT -- "$1/restore-$3" "$target"
+      else
+        rm -f -- "$target"
+      fi
+    ' sh "$staging" "$LIST_DIR" "$name" || failed=1
+  done
+  return "$failed"
+}
+
 cleanup() {
   rm -rf -- "$work"
   if [[ -n $staging ]]; then
+    if [[ ${#changed[@]} -gt 0 ]]; then
+      if ! restore_files; then
+        warn "rollback failed; previous files and candidates retained in $staging"
+        return
+      fi
+      if [[ $reload_attempted == 1 ]] && ! manager "$WAZUH_CONTROL" "$RELOAD_ACTION"; then
+        warn "previous files restored on disk; rollback reload failed, backups retained in $staging"
+        return
+      fi
+      warn 'previous lists and provenance restored'
+    fi
     manager rm -rf -- "$staging" || warn "could not remove manager staging directory"
   fi
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 local_feed=()
 [[ -z $LOCAL_FEED ]] || local_feed=(--local-feed="$LOCAL_FEED")
@@ -72,8 +107,10 @@ if [[ ${#check[@]} -gt 0 ]]; then
 fi
 
 names=(malicious-ip ip-evidence.tsv)
+compiled=(malicious-ip.cdb)
 if [[ $hash_count -gt 0 ]]; then
   names+=(malware-hashes)
+  compiled+=(malware-hashes.cdb)
 else
   warn "no malware hashes collected; leaving malware-hashes unchanged"
 fi
@@ -81,6 +118,18 @@ fi
 # Stage every file alongside its destination before replacing any installed file.
 manager mkdir -p -- "$LIST_DIR" || die "cannot create manager list directory"
 staging=$(manager mktemp -d "$LIST_DIR/.threatintel.XXXXXX") || die "cannot create manager staging directory"
+# The manager's shell expands the positional arguments.
+# shellcheck disable=SC2016
+manager sh -ec '
+  stage=$1 destination=$2
+  shift 2
+  for name; do
+    path="$destination/$name"
+    if [ -e "$path" ] || [ -L "$path" ]; then
+      cp -a -- "$path" "$stage/previous-$name"
+    fi
+  done
+' sh "$staging" "$LIST_DIR" "${names[@]}" "${compiled[@]}" || die "failed to back up existing files"
 for name in "${names[@]}"; do
   if [[ -n $MANAGER_CONTAINER ]]; then
     docker cp "$work/$name" "$MANAGER_CONTAINER:$staging/$name" || die "failed to stage $name"
@@ -91,8 +140,14 @@ for name in "${names[@]}"; do
   manager chmod 0640 "$staging/$name" || die "failed to set permissions on $name"
 done
 for name in "${names[@]}"; do
+  changed+=("$name")
   manager mv -fT -- "$staging/$name" "$LIST_DIR/$name" || die "failed to install $name"
 done
-
-manager "$WAZUH_CONTROL" "$RELOAD_ACTION" || die "lists written but manager '$RELOAD_ACTION' failed; check the manager"
+# An old CDB can look current after a same-second update. Unlink it so the
+# manager rebuilds it while an existing reader can still use its open inode.
+changed+=("${compiled[@]}")
+manager rm -f -- "${compiled[@]/#/$LIST_DIR/}" || die 'failed to retire old compiled lists'
+reload_attempted=1
+manager "$WAZUH_CONTROL" "$RELOAD_ACTION" || die "manager '$RELOAD_ACTION' failed"
+changed=()
 printf 'threat-intel updated: %s IPs and %s malware hashes (%s)\n' "$ip_count" "$hash_count" "$(date '+%F %T')"

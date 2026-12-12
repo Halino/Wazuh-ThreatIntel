@@ -40,5 +40,5 @@
   # 17 4 * * *  root  /usr/local/bin/threatintel-update.sh >> /var/log/wazuh-threatintel.log 2>&1
 
   Validation below the IP floor leaves the installed lists intact. A failed
-  manager reload exits nonzero after installing the validated candidates.
+  install or manager reload exits nonzero and restores the previous files.
 -->

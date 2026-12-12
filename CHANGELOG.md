@@ -7,11 +7,12 @@ All notable changes to this project will be documented in this file.
 - Validate individual transfers, public IPv4 and IPv6, typed indicators, and
   source freshness before replacing installed lists. Add `--check` for a
   read-only validation run against the manager and feed state.
-- Preserve per-IP source, category and port in a local enrichment file and
-  distinguish reputation-only evidence in the IP CDB value.
+- Preserve source, category and port in a local enrichment file. Endpoint
+  evidence stays there, with IP-wide indicators retaining the stock CDB value.
 - Accept an optional local CSV for IP, endpoint and SHA-256 indicators. Use it
   for data previously pulled from anonymous MalwareBazaar and ThreatFox exports.
-- Stage manager files before replacing the installed files and serialize updates
+- Validate Feodo's closing entry count. Stage manager files before replacing the
+  installed files, restore the previous set on failure, and serialize updates
   with the host's feed state lock.
 
 ## Initial release

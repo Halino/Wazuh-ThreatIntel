@@ -97,6 +97,8 @@ def indicators(body, source, category):
             ip = public_ip(line)
             if ip:
                 evidence.add((ip, source, category, ''))
+            elif source == 'feodo':
+                raise ValueError('invalid Feodo address')
         return evidence, hashes
 
     # The local file uses a small provider-neutral schema. Validate metadata so
@@ -115,10 +117,10 @@ def indicators(body, source, category):
             hashes.add(value.lower())
         port = ''
         if kind == 'ip:port':
-            endpoint = re.fullmatch(r'(\[[^\]]+\]|[^:]+):([0-9]{1,5})', value)
-            if not endpoint or not 1 <= int(endpoint[2]) <= 65535:
+            endpoint = re.fullmatch(r'(?:\[([a-fA-F0-9.]*:[a-fA-F0-9:.]+)\]|([0-9.]+)):([0-9]{1,5})', value)
+            if not endpoint or not 1 <= int(endpoint[3]) <= 65535:
                 continue
-            value, port = endpoint[1].strip('[]'), str(int(endpoint[2]))
+            value, port = endpoint[1] or endpoint[2], str(int(endpoint[3]))
         if kind in ('ip', 'ip:port') and (ip := public_ip(value)):
             evidence.add((ip, source, category, port))
     return evidence, hashes
@@ -165,7 +167,13 @@ def collect(args):
                 updated = previous.get('updated_at')
             if updated is not None and updated > now + 86400:
                 raise ValueError('feed date is in the future')
-            empty = updated is not None and re.search(r'^#[ \t]*END[ \t]+0[ \t]+entries[ \t]*\r?$', body, re.M | re.I)
+            empty = False
+            if source == 'feodo':
+                footer = body.rstrip().rsplit('\n', 1)[-1].strip()
+                count = re.fullmatch(r'#[ \t]*END[ \t]+([0-9]{1,9})[ \t]+entries', footer, re.I)
+                if not count or int(count[1]) != len(feed_evidence):
+                    raise ValueError('missing or mismatched entry count')
+                empty = updated is not None and int(count[1]) == 0
             if not feed_evidence and not feed_hashes and not empty:
                 raise ValueError('no valid indicators')
             state[source] = {'digest': digest, 'changed_at': changed}
@@ -189,14 +197,13 @@ def collect(args):
             freshness = 'dated' if updated is not None else 'undated'
             print(f'{source}: {ipv4} IPv4, {ipv6} IPv6, {len(feed_hashes)} SHA-256 ({freshness})', file=sys.stderr)
 
-    roles = {}
-    for ip, _, category, _ in evidence:
-        if category != 'reputation' or ip not in roles:
-            roles[ip] = 'reputation' if category == 'reputation' else 'malicious'
+    # Stock Wazuh rules match the address alone. Endpoint rows are deliberate
+    # evidence only and must not turn a single port into an address match.
+    ip_keys = {ip for ip, _, _, port in evidence if not port}
     with (args.work/'malicious-ip').open('w', encoding='utf-8') as output:
-        for ip, role in sorted(roles.items()):
+        for ip in sorted(ip_keys):
             key = f'"{ip}"' if ':' in ip else ip
-            output.write(f'{key}:{role}\n')
+            output.write(f'{key}:malicious\n')
     (args.work/'malware-hashes').write_text(''.join(f'{value}:malware\n' for value in sorted(hashes)), encoding='utf-8')
     with (args.work/'ip-evidence.tsv').open('w', encoding='utf-8') as output:
         output.write('ip\tsource\tcategory\tport\n')
@@ -212,7 +219,7 @@ def collect(args):
                 temporary.replace(args.state_file)
             finally:
                 temporary.unlink(missing_ok=True)
-    return len(roles), len(hashes)
+    return len(ip_keys), len(hashes)
 
 
 def main():

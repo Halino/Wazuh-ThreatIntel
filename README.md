@@ -76,17 +76,17 @@ services through the local CSV. [MalwareBazaar export documentation](https://baz
   It canonicalizes IPv6 and quotes IPv6 keys in the CDB text format.
 - Feed age uses a declared content date or HTTP `Last-Modified`. Undated
   bodies expire after seven days with the same digest. The updater discards
-  expired, malformed and incomplete responses before combining results.
-  The private host state stores only digests and timestamps.
+  expired, malformed and incomplete responses before combining results. Feodo
+  requires its closing entry count to match the valid addresses, including a
+  dated zero-entry feed. The private host state tracks feed observations as
+  digests and timestamps.
 - A valid partial set can update the lists. Below `THREATINTEL_MIN_IPS`
   accepted IPs, the updater exits nonzero and preserves installed files. If
   no accepted hashes are available, the previous `malware-hashes` stays in place.
-- The IP CDB value is `reputation` when every accepted source for the key
-  reports reputation. Other categories take precedence and keep the value
-  `malicious`. Stock rules still match IP keys. The local `ip-evidence.tsv`
-  file next to the lists records IP, source, category and any reported port
-  for alert enrichment. A port in this file describes feed evidence. To
-  establish a match for the endpoint, compare it with the event port.
+- Stock rules match IP keys. Keys keep the original `malicious` value. The local
+  `ip-evidence.tsv` file records IP, source, category and any reported port
+  for alert enrichment. An `ip:port` row stays in this file as endpoint evidence.
+  Only a separate IP-wide indicator for that address adds it to the IP CDB.
 
 ## Requirements
 
@@ -152,8 +152,11 @@ Install `/etc/cron.d/wazuh-threatintel` (full example in the snippet):
 ```
 
 The script reports per-feed counts and failures on stderr. A nonzero exit means
-validation fell below the IP floor or the install or reload failed. If the
-reload fails after installation, the staged list files are already in place.
+validation fell below the IP floor or the install or reload failed. A failed
+install or reload restores the prior list files, compiled CDBs and provenance.
+If the reload was attempted, the updater retries it once with the restored
+files. A failed recovery retains the previous files in the manager staging
+directory printed on stderr.
 In Wazuh 4.x, the default control action restarts manager processes except
 `wazuh-execd`. [Wazuh control documentation](https://documentation.wazuh.com/current/user-manual/reference/tools/wazuh-control.html)
 
