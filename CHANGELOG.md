@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Validate individual transfers, public IPv4 and IPv6, typed indicators, and
+  source freshness before replacing installed lists. Add `--check` for a
+  read-only validation run against the manager and feed state.
+- Preserve source, category and port in a local enrichment file. Endpoint
+  evidence stays there, with IP-wide indicators retaining the stock CDB value.
+- Accept an optional local CSV for IP, endpoint and SHA-256 indicators. Use it
+  for data previously pulled from anonymous MalwareBazaar and ThreatFox exports.
+- Validate Feodo's closing entry count. Stage manager files before replacing the
+  installed files, restore the previous set on failure, and serialize updates
+  with the host's feed state lock.
+
+## Initial release
+
 ### Added
 - Initial release: `threatintel-update.sh`, a public threat-intel updater for the
   stock Wazuh `malicious-ioc` ruleset (rules **99901-99920**) - no custom rules.

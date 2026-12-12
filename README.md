@@ -1,15 +1,16 @@
 # Wazuh threat-intel updater
 
-A small, dependency-light updater that feeds Wazuh's **stock** threat-intel
-detection. It downloads several public **IP reputation** and **malware-hash**
-feeds, validates every entry, and writes the two Wazuh **CDB lists** that the
-built-in `malicious-ioc` ruleset already watches. **No custom rules required.**
+A small updater for Wazuh's **stock** threat-intel detection. It validates
+public IP feeds and optional local IP and SHA-256 indicators before updating
+the two CDB lists used by the built-in `malicious-ioc` ruleset. **No custom
+rules required.**
 
 ## What's included
 
 | File | Purpose |
 |------|---------|
-| `threatintel-update.sh` | Download + validate feeds, write the two CDB lists, reload the manager |
+| `threatintel-update.sh` | Stage and install validated lists, then reload the manager |
+| `threatintel-feeds.py` | Download and validate each feed with the Python standard library |
 | `wazuh/ossec-threatintel.conf.snippet` | The `<list>` declarations + a `cron.d` example |
 | `tests/README.md`, `tests/sample-cdb-format.txt` | How to verify + the exact CDB format produced |
 
@@ -30,7 +31,7 @@ custom to author.
 
 | List (this script writes) | Stock rules that use it | Fires when |
 |---------------------------|-------------------------|------------|
-| `etc/lists/malicious-ioc/malicious-ip` | **99902-99916, 99919-99920** (e.g. **99904**) | An event's `srcip`/`dstip`/`ip_address` (sshd auth, web, Windows logon, firewall...) matches a known-bad IP |
+| `etc/lists/malicious-ioc/malicious-ip` | **99902-99916, 99919-99920** (e.g. **99904**) | An event's `srcip`/`dstip`/`ip_address` (sshd auth, web, Windows logon, firewall...) matches a listed IP |
 | `etc/lists/malicious-ioc/malware-hashes` | **99901** | A **FIM** alert (syscheck 550/554) reports a file whose **sha256** is a known malware hash |
 
 > The remaining stock IDs **99917-99918** key on a third list,
@@ -41,36 +42,57 @@ custom to author.
 
 ## Feeds
 
-All feeds are **public**. IP feeds are parsed for IPv4 addresses; the hash feed
-and ThreatFox are parsed for sha256.
+| Feed | Category | Source |
+|------|----------|--------|
+| blocklist.de - all | `reputation` | <https://lists.blocklist.de/lists/all.txt> |
+| Emerging Threats - compromised IPs | `compromised_host` | <https://rules.emergingthreats.net/blockrules/compromised-ips.txt> |
+| stamparm/ipsum - level 3 (>=3 lists) | `reputation` | <https://github.com/stamparm/ipsum> |
+| Feodo Tracker | `botnet_cc` | <https://feodotracker.abuse.ch/blocklist/> |
+| CINS Army - ci-badguys | `reputation` | <https://cinsscore.com/list/ci-badguys.txt> |
+| GreenSnow | `reputation` | <https://blocklist.greensnow.co/greensnow.txt> |
 
-| Feed | Type | Source |
-|------|------|--------|
-| blocklist.de - all | IP | <https://lists.blocklist.de/lists/all.txt> |
-| Emerging Threats - compromised IPs | IP | <https://rules.emergingthreats.net/blockrules/compromised-ips.txt> |
-| stamparm/ipsum - level 3 (>=3 lists) | IP | <https://github.com/stamparm/ipsum> |
-| abuse.ch Feodo Tracker (botnet C2) | IP | <https://feodotracker.abuse.ch/downloads/ipblocklist.txt> |
-| CINS Army - ci-badguys | IP | <https://cinsscore.com/list/ci-badguys.txt> |
-| GreenSnow | IP | <https://blocklist.greensnow.co/greensnow.txt> |
-| abuse.ch MalwareBazaar - recent sha256 | hash | <https://bazaar.abuse.ch/export/txt/sha256/recent/> |
-| abuse.ch ThreatFox - recent CSV | IP + hash | <https://threatfox.abuse.ch/export/csv/recent/> |
+### Local IP and SHA-256 indicators
 
-### Validation
+Set `THREATINTEL_LOCAL_FEED` to a UTF-8 CSV on the updater host with the
+header `type,value,source,category`. Keep the file outside the repository.
 
-- **IPv4:** each octet `0-255`, no leading zeros; **private/reserved ranges are
-  excluded** so you never blocklist your own traffic - `0/8`, `10/8`, `127/8`,
-  `172.16-31`, `192.168/16`, `169.254/16` (link-local), `100.64-127` (CGN), and
-  `224.0.0.0+` (multicast/reserved).
-- **sha256:** exactly 64 hex chars, lowercased and de-duplicated.
-- **Abort guard:** if fewer than **500** valid IPs survive (a feed outage), the
-  script aborts non-zero and **keeps the previous lists** rather than blanking
-  them. Tune with `THREATINTEL_MIN_IPS`.
+- Use type `ip` for a single IPv4 or IPv6 host, `ip:port` for an endpoint
+  such as `IPv4:port` or `[IPv6]:port`, and `sha256` for a 64-digit hex hash.
+- Label each row with its `source` and `category`. Both fields accept 1 to 48
+  ASCII letters, digits, dots, underscores or hyphens. Use `reputation`
+  where an IP appears only in reputation signals. Categories are lowercased.
+- To declare the snapshot date, add a comment line of the form
+  `# Last updated: YYYY-MM-DD HH:MM:SS UTC`.
+
+The legacy anonymous MalwareBazaar and ThreatFox exports now require
+provider credentials. Supply any authorized indicators you use from those
+services through the local CSV. [MalwareBazaar export documentation](https://bazaar.abuse.ch/export/),
+[ThreatFox export documentation](https://threatfox.abuse.ch/export/)
+
+### Validation and list updates
+
+- IPs must be global unicast host literals. The updater skips ranges, scoped
+  IPv6, IPv4-mapped IPv6, comments, and addresses embedded in unrelated text.
+  It canonicalizes IPv6 and quotes IPv6 keys in the CDB text format.
+- Feed age uses a declared content date or HTTP `Last-Modified`. Undated
+  bodies expire after seven days with the same digest. The updater discards
+  expired, malformed and incomplete responses before combining results. Feodo
+  requires its closing entry count to match the valid addresses, including a
+  dated zero-entry feed. The private host state tracks feed observations as
+  digests and timestamps.
+- A valid partial set can update the lists. Below `THREATINTEL_MIN_IPS`
+  accepted IPs, the updater exits nonzero and preserves installed files. If
+  no accepted hashes are available, the previous `malware-hashes` stays in place.
+- Stock rules match IP keys. Keys keep the original `malicious` value. The local
+  `ip-evidence.tsv` file records IP, source, category and any reported port
+  for alert enrichment. An `ip:port` row stays in this file as endpoint evidence.
+  Only a separate IP-wide indicator for that address adds it to the IP CDB.
 
 ## Requirements
 
 - Wazuh 4.x manager with the stock `malicious-ioc` ruleset (see the snippet to
   confirm the two `<list>` entries are present in `ossec.conf`).
-- `curl` and outbound HTTPS on the host that runs the script.
+- Python 3.9.5 or later, `curl`, `flock`, and outbound HTTPS on the updater host.
 - For Docker mode: `docker` and permission to `docker exec`/`docker cp` into the
   manager container.
 
@@ -83,10 +105,13 @@ and ThreatFox are parsed for sha256.
 | `WAZUH_MANAGER_CONTAINER` | *(empty)* | Container name -> **Docker mode**. Empty -> **package mode** (local paths). |
 | `WAZUH_LIST_DIR` | `/var/ossec/etc/lists/malicious-ioc` | Where the lists live (inside the manager) |
 | `WAZUH_CONTROL` | `/var/ossec/bin/wazuh-control` | Manager control binary |
-| `WAZUH_RELOAD_ACTION` | `reload` | `reload` (graceful) or `restart` (older Wazuh) |
+| `WAZUH_RELOAD_ACTION` | `reload` | Action passed to the manager control binary |
 | `WAZUH_LIST_OWNER` | `wazuh:wazuh` | Owner applied to the lists (best-effort) |
 | `THREATINTEL_MIN_IPS` | `500` | Abort if fewer valid IPs than this |
 | `THREATINTEL_CURL_TIMEOUT` | `45` | Per-feed curl timeout (seconds) |
+| `THREATINTEL_USER_AGENT` | `Wazuh-ThreatIntel-Updater/1.0 (+https://github.com/)` | User agent for the anonymous feed requests |
+| `THREATINTEL_STATE_FILE` | `/var/lib/wazuh-threatintel/feed-state.json` | Host-side freshness state and lock location. Use one path per manager when the updater serves multiple managers. |
+| `THREATINTEL_LOCAL_FEED` | *(empty)* | Optional local CSV path on the updater host |
 
 ### Mode A - Docker single-node (manager in a container)
 
@@ -95,6 +120,7 @@ and reloads the manager with `docker exec`.
 
 ```bash
 sudo install -m 0755 threatintel-update.sh /usr/local/bin/threatintel-update.sh
+sudo install -m 0644 threatintel-feeds.py /usr/local/bin/threatintel-feeds.py
 
 # Find your manager container name:
 docker ps --format '{{.Names}}' | grep manager
@@ -110,6 +136,7 @@ with `wazuh-control`. Run as root (needs write access under `/var/ossec`).
 
 ```bash
 sudo install -m 0755 threatintel-update.sh /usr/local/bin/threatintel-update.sh
+sudo install -m 0644 threatintel-feeds.py /usr/local/bin/threatintel-feeds.py
 sudo /usr/local/bin/threatintel-update.sh
 ```
 
@@ -124,11 +151,20 @@ Install `/etc/cron.d/wazuh-threatintel` (full example in the snippet):
 17 4 * * * root /usr/local/bin/threatintel-update.sh >> /var/log/wazuh-threatintel.log 2>&1
 ```
 
-The script prints failed feeds on stderr and exits **non-zero** on total failure
-(feeds unreachable / below the IP floor / manager reload failed), so cron mail or
-CI can alert on the exit code. No notifications are built in.
+The script reports per-feed counts and failures on stderr. A nonzero exit means
+validation fell below the IP floor or the install or reload failed. A failed
+install or reload restores the prior list files, compiled CDBs and provenance.
+If the reload was attempted, the updater retries it once with the restored
+files. A failed recovery retains the previous files in the manager staging
+directory printed on stderr.
+In Wazuh 4.x, the default control action restarts manager processes except
+`wazuh-execd`. [Wazuh control documentation](https://documentation.wazuh.com/current/user-manual/reference/tools/wazuh-control.html)
 
 ## Verify
+
+Run `./threatintel-update.sh --check` to validate candidates in a temporary
+directory. This mode reads existing freshness state and reports the counts.
+For offline regression checks with synthetic input, see [tests](tests/README.md).
 
 1. Confirm the lists were written and count entries:
 
@@ -151,13 +187,6 @@ CI can alert on the exit code. No notifications are built in.
    **rule 99904** (`Sample event from a malicious IP`) because the source IP is
    in `malicious-ip`. For hashes, rule **99901** fires when a FIM (syscheck)
    alert reports a file whose sha256 is in `malware-hashes`.
-
-## Notes
-
-- The lists hold only public, non-attributable indicators; no private ranges,
-  hostnames, tokens, or internal infrastructure are written.
-- `reload` applies the new lists without dropping agent connections; use
-  `WAZUH_RELOAD_ACTION=restart` on Wazuh builds that don't support reload.
 
 ## License
 

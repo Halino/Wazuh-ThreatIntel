@@ -4,33 +4,24 @@ This repo ships a **script**, not decoders/rules, so there are no `sample_logs.t
 to run through `wazuh-logtest` for a custom ruleset. The detection is done by the
 **stock** `malicious-ioc` rules (99901-99920) once the CDB lists are populated.
 
-## What to verify
+## Offline regression tests
 
-1. **Run the updater** and confirm the lists are populated:
+From the repository root, run:
 
-   ```bash
-   # Docker mode
-   WAZUH_MANAGER_CONTAINER=single-node-wazuh.manager-1 ./threatintel-update.sh
-   # Package mode
-   sudo ./threatintel-update.sh
-   ```
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
+```
 
-   It prints, e.g. `threat-intel updated: 41234 malicious IPs + 812 malware hashes`.
+The tests run the updater entry point with synthetic feed responses and a
+throwaway manager directory. The network downloader, Docker CLI and reload
+command are stubbed at their process boundaries.
 
-2. **Count the entries** on the manager:
+## Manager verification
 
-   ```bash
-   wc -l /var/ossec/etc/lists/malicious-ioc/malicious-ip
-   wc -l /var/ossec/etc/lists/malicious-ioc/malware-hashes
-   ```
+Use the [README walkthrough](../README.md#verify) on a Wazuh manager to verify
+the actual compiled lists and stock rule matching. For IPv6, use an event
+with the canonical representation of the test key and check that the
+expected decoded field contains that same address.
 
-3. **Prove a rule fires.** Take any IP from the list and feed a matching event to
-   `wazuh-logtest`; the stock IP rule (e.g. **99904**, sshd auth from a malicious
-   IP) should trigger. See the root `README.md` -> "Verify" for the exact command.
-
-## Sample CDB format
-
-`sample-cdb-format.txt` in this folder shows the **exact `key:value` shape** the
-script writes (the plain-text form Wazuh compiles to a `.cdb` on reload). The IPs
-and hashes there are **synthetic** (RFC 5737 documentation ranges and an all-`a`
-hash) and are only there to illustrate the format - do not use them as a feed.
+`sample-cdb-format.txt` documents the plain-text `key:value` format. Its
+addresses are from documentation ranges and its hash is synthetic.
